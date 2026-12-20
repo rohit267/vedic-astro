@@ -1,0 +1,26 @@
+Vedic Astro
+Copyright (c) 2026 Rohit Mahto <rohit@champdev.me>. All rights reserved.
+
+This work (the app, its source code, text and images, except the third-party parts listed
+below) is licensed under the Creative Commons Attribution-NonCommercial-NoDerivatives 4.0
+International License (CC BY-NC-ND 4.0).
+
+Full legal code: https://creativecommons.org/licenses/by-nc-nd/4.0/legalcode
+
+In plain words (this summary is not a substitute for the legal code):
+  - You may use the app and share it, and copies of its unchanged source, for
+    non-commercial purposes, as long as you credit Rohit Mahto and link to this licence.
+  - No commercial use: you may not sell it, charge for it, put it behind a paywall or
+    advertising, or use it in a commercial product or service.
+  - No modification: you may not distribute changed, adapted or derived versions.
+  - For any other use, including commercial licensing, write to rohit@champdev.me.
+
+Third-party parts keep their own licences and notices:
+  - vendor/astronomy.browser.min.js: Astronomy Engine, (c) 2019-2023 Don Cross, MIT License
+    (notice inside the file).
+  - vendor/three.min.js: three.js, (c) 2010-2025 three.js authors, MIT License
+    (https://github.com/mrdoob/three.js/blob/dev/LICENSE).
+  - vendor/fonts: Eczar and Mukta, SIL Open Font License 1.1.
+  - vendor/textures: planet and Earth maps from Solar System Scope
+    (https://www.solarsystemscope.com/textures/), CC BY 4.0.
+  - City data in js/cities.js: GeoNames (https://www.geonames.org/), CC BY 4.0.

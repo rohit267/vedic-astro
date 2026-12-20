@@ -6,22 +6,89 @@
   <title>Vedic Astro: Kundali, Matching & Dasha</title>
   <meta name="description" content="A private, offline Vedic astrology calculator: kundali, divisional charts D1–D9, Vimshottari dasha, kundali matching and readings, all in your browser." />
   <link rel="manifest" href="manifest.webmanifest" />
-  <meta name="theme-color" content="#f9eec6" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#191634" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#0a1230" />
   <link rel="icon" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+<!-- The sky now: a live 3D armillary sphere for the chosen place -->
+<header class="cosmos">
+  <div class="cosmos-stage" id="cosmos" aria-label="3D sky now: drag to turn it"></div>
+  <div class="cosmos-flat" id="yantra" hidden></div>
+  <div class="cosmos-top">
+    <div class="brand">
+      <p class="invocation" lang="sa">॥ श्री गणेशाय नमः ॥</p>
+      <h1>Vedic Astro</h1>
+      <p class="tag">Vedic time as it runs now, and a kundali worked out in your browser. Nothing leaves your device.</p>
+    </div>
+    <div class="now-where">
+      <label for="now-place">Sky over</label>
+      <span class="ac-wrap">
+        <input id="now-place" type="text" autocomplete="off" placeholder="type a city…" />
+        <div class="ac-list" id="now-place-list"></div>
+      </span>
+      <button id="now-locate">Use my location</button>
+      <div class="seg" id="mode-seg" role="group" aria-label="View">
+        <button data-mode="3d" class="active">3D</button><button data-mode="2d">2D</button>
+      </div>
+      <span class="layers-wrap">
+        <button id="layers-btn" aria-expanded="false" aria-controls="layers">Layers</button>
+        <div class="layers" id="layers" hidden>
+          <label class="sw-row all"><input type="checkbox" role="switch" id="layer-all" checked /> Everything</label>
+          <div id="layer-list"></div>
+        </div>
+      </span>
+      <button id="fs-btn" class="fs-btn">Full screen</button>
+      <p class="hint" id="now-note" hidden></p>
+    </div>
+  </div>
+  <div class="cosmos-bottom">
+    <div class="now-read" aria-live="off">
+      <p class="now-hora" id="now-hora"></p>
+      <p class="now-until" id="now-until"></p>
+      <p class="now-verdict" id="now-verdict"></p>
+      <p class="ghati" id="sky-ghati"></p>
+      <p class="hint" id="sky-when"></p>
+    </div>
+    <div class="cal" id="cal" aria-label="Calendars for the moment shown"></div>
+    <div class="speed">
+      <div class="goto-row">
+        <label for="goto">Go to</label>
+        <input type="datetime-local" id="goto" min="1000-01-01T00:00" max="3000-12-31T23:59" />
+        <button id="goto-btn">Show</button>
+      </div>
+      <p class="speed-read"><span id="speed-read">Live</span></p>
+      <div class="speed-row">
+        <button id="live-btn">Now</button>
+        <input type="range" id="speed" min="-100" max="100" step="1" value="1" aria-label="Speed of time: left runs backward, right forward, up to a week a second" />
+      </div>
+      <p class="speed-scale hint"><span>week back</span><span>pause</span><span>week ahead</span></p>
+      <p class="hint drag-hint">Drag to turn the sphere, click a planet for its angles. Ctrl and scroll, or pinch, to zoom.</p>
+    </div>
+  </div>
+  <aside class="planet-card" id="planet-card" aria-live="polite" hidden></aside>
+</header>
+
 <div class="sheet">
-  <p class="invocation" lang="sa">॥ श्री गणेशाय नमः ॥</p>
-  <header class="masthead">
-    <h1>Vedic Astro</h1>
-    <p class="tag">A kundali worked out in your browser. Nothing leaves your device.</p>
-  </header>
+  <!-- Panchang for the moment the sphere shows -->
+  <section class="today" aria-labelledby="today-title">
+    <h2 class="sec-title" id="today-title">Panchang now</h2>
+    <dl class="pan" id="pan"></dl>
+    <ul class="grahas" id="grahas" aria-label="Where the planets are now"></ul>
+  </section>
+
+  <!-- Muhurta: is now a good time, and when the good and bad times of the day fall -->
+  <section class="muhurta" aria-labelledby="muh-title">
+    <h2 class="sec-title" id="muh-title">Good and bad times today</h2>
+    <div class="verdict-now" id="verdict"></div>
+    <div class="scroll"><div id="timeline" class="timeline-wrap"></div></div>
+    <div class="muh-lists" id="muh-lists"></div>
+  </section>
 
   <!-- Birth input -->
   <section class="birth-card">
+    <h2 class="sec-title">Your birth chart</h2>
     <div class="birth-grid">
       <label>Name <input id="p1-name" type="text" placeholder="optional" autocomplete="off" /></label>
       <label>Date of birth <input id="p1-date" type="date" value="1947-08-15" /></label>
@@ -40,6 +107,7 @@
       <p class="hint" id="p1-tz-note" hidden></p>
     <div class="birth-actions">
       <button id="calc-btn" class="primary">Calculate chart</button>
+      <button id="birth-sky-btn">See this sky in 3D</button>
       <button id="save-btn" class="ghost">Save profile</button>
       <select id="load-profile" class="ghost"><option value="">Load saved…</option></select>
     </div>
@@ -91,7 +159,11 @@
           <label>Hours ahead of UTC <input id="p2-tz" type="number" step="any" value="5.5" /></label>
         </div>
       <p class="hint" id="p2-tz-note" hidden></p>
-        <button id="match-btn" class="primary">Match the two charts</button>
+        <div class="birth-actions">
+          <button id="match-btn" class="primary">Match the two charts</button>
+          <button id="save-btn-2">Save profile</button>
+          <select id="load-profile-2" class="ghost" aria-label="Load a saved profile as the second person"><option value="">Load saved…</option></select>
+        </div>
         <p class="hint">Person 1 (above) is the groom / first person; this is the second person.</p>
       </div>
       <div id="match-result"></div>
@@ -101,7 +173,8 @@
   </main>
 
   <footer class="site-foot">
-    <p>Sidereal · Lahiri ayanamsa · whole-sign houses · positions checked against Swiss Ephemeris. Percentages show how strongly the classical rules line up in a chart and how robust that is to birth-time error, not measured odds of real-world events. Use it, then drive it yourself. City data from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0).</p>
+    <p>Sidereal · Lahiri ayanamsa · whole-sign houses · positions checked against Swiss Ephemeris. Percentages show how strongly the classical rules line up in a chart and how robust that is to birth-time error, not measured odds of real-world events. Use it, then drive it yourself. City data from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0). Planet and Earth textures from <a href="https://www.solarsystemscope.com/textures/">Solar System Scope</a> (CC BY 4.0), 3D drawing by <a href="https://threejs.org/">three.js</a> (MIT).</p>
+    <p class="copy">© 2026 Rohit Mahto (<a href="mailto:rohit@champdev.me">rohit@champdev.me</a>). Licensed <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>: share it unchanged with credit; no commercial use, no modified versions.</p>
   </footer>
 
 </div>
@@ -115,8 +188,11 @@
   <script src="js/strength.js"></script>
   <script src="js/timing.js"></script>
   <script src="js/predictions.js"></script>
+  <script src="js/now.js"></script>
+  <script src="js/yantra.js"></script>
   <script src="js/charts.js"></script>
   <script src="js/cities.js"></script>
   <script src="js/app.js"></script>
+  <script type="module" src="js/sky3d.js"></script>
 </body>
 </html>

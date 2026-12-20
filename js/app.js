@@ -2,6 +2,7 @@
 (function () {
   const VA = window.VA;
   const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const mdBold = (s) => String(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
   const fmtMY = (ms) => new Date(ms).toLocaleDateString('en-IN', { year: 'numeric', month: 'short' });
   const fmtDeg = (d) => `${Math.floor(d)}°${String(Math.floor((d % 1) * 60)).padStart(2, '0')}'`;
@@ -49,15 +50,11 @@
     };
     return VA.CITIES.map((c) => [rank(c), c]).filter(([r]) => r < 3).sort((a, b) => a[0] - b[0]).slice(0, 8).map(([, c]) => c);
   }
-  function setupAutocomplete(pre) {
+  function setupAutocomplete(pre, pick) {
     const input = $(pre + '-place'), list = $(pre + '-place-list');
     let items = [], active = -1;
     const close = () => { list.classList.remove('open'); list.innerHTML = ''; items = []; active = -1; };
-    const apply = (c) => {
-      input.value = c.name;
-      $(pre + '-lat').value = c.lat; $(pre + '-lon').value = c.lon;
-      autoTz(pre); close();
-    };
+    const apply = (c) => { input.value = c.name; pick(c); close(); };
     const paint = () => list.querySelectorAll('.ac-item').forEach((el, i) => el.classList.toggle('active', i === active));
     const render = () => {
       items = searchCities(input.value);
@@ -69,8 +66,6 @@
         el.addEventListener('mousedown', (e) => { e.preventDefault(); apply(items[+el.dataset.i]); }));
     };
     input.addEventListener('input', render);
-    $(pre + '-date').addEventListener('change', () => autoTz(pre));
-    $(pre + '-time').addEventListener('change', () => autoTz(pre));
     input.addEventListener('focus', () => { if (input.value.trim()) render(); });
     input.addEventListener('blur', () => setTimeout(close, 120));
     input.addEventListener('keydown', (e) => {
@@ -80,6 +75,324 @@
       else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); apply(items[active]); }
       else if (e.key === 'Escape') { close(); }
     });
+  }
+
+  /* ---------- SKY NOW: hora, ghati clock and panchang for a place, at live or fast time ---------- */
+  const SKY_KEY = 'va-sky-place';
+  let sky = null, skyDay = null, skyPan = null, skyHora = null, skyChog = null, skyEcl = null, dayEcl = null, skyDrawn = 0, hm, hms, wd, ymd, dmy, wall;
+  let mode = '3d';
+  try { if (localStorage.getItem('va-sky-mode') === '2d') mode = '2d'; } catch (e) { /* storage blocked: 3D */ }
+  /* the clock the sphere and the panchang read: live, or any speed from a week a second backward
+   * to a week a second forward, from some moment (a birth, or wherever the slider left it) */
+  const WEEK = 604800, clock = { live: true, speed: 1, base: 0, perf: 0 };
+  const skyNow = () => clock.live ? Date.now() : clock.base + (performance.now() - clock.perf) * clock.speed;
+  let birthView = null, selected = null;   // birthView: the live place to go back to
+  // what the 3D sphere shows: each ring on or off, saved between visits
+  const LAYERS = [['labels', 'Names and labels'], ['horizon', 'Horizon and directions'], ['vipala', 'Vipala ticker'],
+    ['meridian', 'Meridian ring'], ['equator', 'Celestial equator, axis, pole star'], ['zodiac', 'Zodiac belt and stars'],
+    ['moon', "Moon's path"], ['hora', 'Hora ring'], ['muhurta', 'Muhurtas: Rahu Kaal and the rest'], ['chog', 'Choghadiya ring']];
+  let layers = {};
+  try { layers = JSON.parse(localStorage.getItem('va-sky-layers')) || {}; } catch (e) { /* all on */ }
+  VA.sky = { now: skyNow, speed: () => clock.live ? 1 : clock.speed, place: () => sky, eclipse: () => skyEcl, selected: () => selected, select: (p) => selectPlanet(p), layers: () => layers };
+  function setupLayers() {
+    const list = $('layer-list'), all = $('layer-all'), btn = $('layers-btn'), panel = $('layers');
+    list.innerHTML = LAYERS.map(([k, n]) => `<label class="sw-row"><input type="checkbox" role="switch" data-layer="${k}" /> ${n}</label>`).join('');
+    const boxes = [...list.querySelectorAll('input')];
+    const paint = () => {
+      boxes.forEach((b) => { b.checked = layers[b.dataset.layer] !== false; });
+      const n = boxes.filter((b) => b.checked).length;
+      all.checked = n === boxes.length; all.indeterminate = n > 0 && n < boxes.length;
+      try { localStorage.setItem('va-sky-layers', JSON.stringify(layers)); } catch (e) { /* not saved */ }
+    };
+    boxes.forEach((b) => b.addEventListener('change', () => { layers[b.dataset.layer] = b.checked; paint(); }));
+    all.addEventListener('change', () => { LAYERS.forEach(([k]) => { layers[k] = all.checked; }); paint(); });
+    const open = (o) => { panel.hidden = !o; btn.setAttribute('aria-expanded', String(o)); };
+    btn.onclick = (e) => { e.stopPropagation(); open(panel.hidden); };
+    document.addEventListener('click', (e) => { if (!panel.hidden && !panel.contains(e.target)) open(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') open(false); });
+    paint();
+  }
+  // slider -100..100: 0 pauses, 1 is real time, 100 a week a second, on a log scale; negative runs backward
+  const sliderSpeed = (v) => v === 0 ? 0 : Math.sign(v) * Math.round(Math.pow(WEEK, (Math.abs(v) - 1) / 99));
+  const sliderValue = (sp) => sp === 0 ? 0 : Math.sign(sp) * (1 + Math.round(99 * Math.log(Math.abs(sp)) / Math.log(WEEK)));
+  function speedText() {
+    if (clock.live) return 'Live';
+    const a = Math.abs(clock.speed);
+    if (!a) return 'Paused';
+    const u = [[WEEK, 'week'], [86400, 'day'], [3600, 'hour'], [60, 'minute']].find(([x]) => a >= x);
+    const n = u && +(a / u[0]).toFixed(a / u[0] < 10 ? 1 : 0);
+    return `${u ? `${n} ${u[1]}${n === 1 ? '' : 's'} a second` : a === 1 ? 'Real time' : `${a} times real time`}, ${clock.speed < 0 ? 'backward' : 'forward'}`;
+  }
+  function setClock(live, speed, base) {
+    Object.assign(clock, { live, speed, base, perf: performance.now() });
+    $('speed').value = live ? 1 : sliderValue(speed);
+    $('speed-read').textContent = speedText();
+    skyDay = skyPan = skyHora = skyChog = null; tickSky(true);
+  }
+  function goLive() {
+    if (birthView) { const back = birthView; birthView = null; setSky(back); }
+    setClock(true, 1, Date.now());
+  }
+  // the sky over the birthplace at the moment of birth, held still
+  function birthSky() {
+    const p = readPerson('p1');
+    if (!p.year || isNaN(p.lat) || isNaN(p.lon) || isNaN(p.tz)) return;
+    if (!birthView) birthView = sky;
+    const ms = Date.UTC(p.year, p.month - 1, p.day, p.hour || 0, p.minute || 0, p.second || 0) - p.tz * 3600000;
+    setSky({ name: `${$('p1-place').value || 'Birthplace'} at birth`, lat: p.lat, lon: p.lon, offset: p.tz }, false);
+    setClock(false, 0, ms);
+    document.querySelector('.cosmos').scrollIntoView({ behavior: 'smooth' });
+  }
+  function setMode(m) {
+    mode = m; try { localStorage.setItem('va-sky-mode', m); } catch (e) { /* not saved */ }
+    document.querySelector('.cosmos').classList.toggle('flat', m === '2d');
+    $('yantra').hidden = m !== '2d';
+    $('mode-seg').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
+    tickSky(true);
+  }
+  // name a spot from the app's own city list, offline (the coordinates never leave the device)
+  function nearestPlace(lat, lon) {
+    const r = Math.PI / 180, km = (c) => 6371 * Math.acos(Math.min(1, Math.sin(lat * r) * Math.sin(c.lat * r) + Math.cos(lat * r) * Math.cos(c.lat * r) * Math.cos((lon - c.lon) * r)));
+    let best = null, d = Infinity;
+    for (const c of VA.CITIES) { const k = km(c); if (k < d) { d = k; best = c; } }
+    return { name: d < 15 ? best.name : `Near ${best.name}`, km: Math.round(d), city: best.name };
+  }
+  const coordsNote = (p) => `${Math.abs(p.lat).toFixed(2)}° ${p.lat >= 0 ? 'N' : 'S'}, ${Math.abs(p.lon).toFixed(2)}° ${p.lon >= 0 ? 'E' : 'W'}${p.km != null ? `, ${p.km} km from ${p.city}` : ''}`;
+  function firstPlace() {
+    try {
+      const p = JSON.parse(localStorage.getItem(SKY_KEY));
+      if (p && isFinite(p.lat) && isFinite(p.lon)) return p.name === 'Your location' ? { ...p, ...nearestPlace(p.lat, p.lon), here: true } : p;
+    } catch (e) { /* fall through */ }
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const c = VA.CITIES.find((x) => x.zone === zone && (zone !== 'Asia/Kolkata' || x.name === 'New Delhi'))
+      || VA.CITIES.find((x) => x.name === 'New Delhi');
+    return { name: c.name, lat: c.lat, lon: c.lon, zone: c.zone };
+  }
+  function setSky(p, persist = true) {
+    sky = p; skyDay = skyHora = skyChog = skyEcl = null;
+    if (persist) try { localStorage.setItem(SKY_KEY, JSON.stringify(p)); } catch (e) { /* not saved */ }
+    $('now-place').value = p.name;
+    $('now-place').title = coordsNote(p);
+    const note = $('now-note');   // where "Use my location" put us, in numbers
+    note.textContent = p.here ? `Your location: ${coordsNote(p)}` : ''; note.hidden = !p.here;
+    // a named zone, or (for a birth entered by hand) a fixed offset from UTC
+    const f = (o) => {
+      const x = new Intl.DateTimeFormat('en-GB', { timeZone: p.zone || 'UTC', hourCycle: 'h23', ...o }), sh = p.zone ? 0 : p.offset * 3600000;
+      return { format: (ms) => x.format(ms + sh) };
+    };
+    hm = f({ hour: '2-digit', minute: '2-digit' }); hms = f({ hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    wd = f({ weekday: 'short' }); ymd = f({ year: 'numeric', month: 'numeric', day: 'numeric' });
+    dmy = f({ weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    wall = f({ year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });   // dd/mm/yyyy, hh:mm
+    tickSky(true);
+  }
+  function tickSky(force) {
+    const now = skyNow();
+    if (!skyDay || now >= skyDay.nextSunrise || now < skyDay.sunrise) {
+      skyDay = VA.vedicDay(now, sky.lat, sky.lon); force = true;
+      dayEcl = VA.eclipsesFrom(skyDay.sunrise, sky.lat, sky.lon);   // so an eclipse earlier today still shows on today's strip
+    }
+    if (!skyPan || now < skyPan.at || now >= Math.min(skyPan.tithi.endMs, skyPan.nakshatra.endMs, skyPan.yoga.endMs, skyPan.karana.endMs)) { skyPan = { ...VA.panchangAt(now), at: now }; force = true; }
+    if (!skyHora || now >= skyHora.end || now < skyHora.start) { skyHora = skyDay.horas.find((h) => now >= h.start && now < h.end); force = true; }
+    if (!skyChog || now >= skyChog.end || now < skyChog.start) { skyChog = skyDay.chog.find((c) => now >= c.start && now < c.end); force = true; }
+    // eclipses: found again once the shown moment passes the ones found, or runs back before them
+    const ecEnd = skyEcl && Math.min(skyEcl.local.end, skyEcl.global.peak + 3 * 3600000, skyEcl.lunar.penumbral[1]);
+    if (!skyEcl || now > ecEnd || (now < skyEcl.at && performance.now() - skyEcl.real > 500)) {
+      skyEcl = { ...VA.eclipsesFrom(now, sky.lat, sky.lon), at: now, real: performance.now() }; force = true;
+    }
+    const every = clock.live || !clock.speed ? 30000 : mode === '2d' ? 250 : 1000;
+    if (force || performance.now() - skyDrawn > every) { drawSky(now); skyDrawn = performance.now(); }
+    const g = VA.ghatiOf(now, skyDay.sunrise);
+    const yc = $('y-clock'); if (yc) yc.textContent = `${g.ghati} : ${String(g.pala).padStart(2, '0')} : ${String(g.vipala).padStart(2, '0')}`;
+    const needle = $('tl-now'); if (needle) needle.setAttribute('transform', `translate(${VA.timelineX(skyDay, now)} 0)`);
+    $('sky-ghati').textContent = `${g.ghati} ghati ${g.pala} pala ${g.vipala} vipala`;
+    $('sky-when').textContent = `${birthView ? 'The sky at birth. ' : ''}Since sunrise at ${hm.format(skyDay.sunrise)}. Clock ${hms.format(now)}${clock.live ? '' : `, ${dmy.format(now)}`}`;
+  }
+  function drawSky(now) {
+    const d = skyDay, P = skyPan, s = VA.skyAt(now, sky.lat, sky.lon), h = skyHora;
+    const at = (ms) => (ymd.format(ms) === ymd.format(now) ? '' : wd.format(ms) + ' ') + hm.format(ms);
+    const next = VA.CHALDEAN[(VA.CHALDEAN.indexOf(h.lord) + 1) % 7];
+    const asc = VA.decompose(s.asc);
+    const item = (k, v, sub) => `<div><dt>${k}</dt><dd>${v}</dd>${sub ? `<dd class="hint">${sub}</dd>` : ''}</div>`;
+    $('now-hora').innerHTML = `<span lang="hi">${VA.DEVA[h.lord]}</span> ${h.lord} hora`;
+    $('now-until').textContent = `Until ${hm.format(h.end)}, then ${next}. Good for ${VA.HORA_USE[h.lord]}.`;
+    $('pan').innerHTML = `
+      ${item('Day', `${d.varaName}, ${d.weekday}`, d.polar ? 'no sunrise here today: 6:00 and 18:00 stand in' : `sunrise ${hm.format(d.sunrise)}, sunset ${hm.format(d.sunset)}, next sunrise ${at(d.nextSunrise)}`)}
+      ${item('Tithi', `${P.tithi.paksha} ${P.tithi.name}`, `lunar day, until ${at(P.tithi.endMs)}`)}
+      ${item('Nakshatra', `${P.nakshatra.name}, pada ${P.nakshatra.pada}`, `the Moon's, until ${at(P.nakshatra.endMs)}`)}
+      ${item('Yoga', P.yoga.name, `until ${at(P.yoga.endMs)}`)}
+      ${item('Karana', P.karana.name, `until ${at(P.karana.endMs)}`)}
+      ${item('Rising now', `${asc.sign} ${fmtDeg(asc.signDeg)}`, `${asc.nakshatra}, changes sign about every two hours`)}`;
+    if (mode === '2d') $('yantra').innerHTML = VA.yantraSVG({ day: d, sky: s, now, fmt: hm.format, selected });
+    if (selected) renderCard(now);
+    renderCal(now);
+    // is now a good time to begin something? one line in the hero, the full answer below
+    // an eclipse seen from here within this day or the next 24 hours: grahan and its Sutak are bad periods
+    const seen = new Set(), grahan = [...VA.grahanList(dayEcl), ...(skyEcl ? VA.grahanList(skyEcl) : [])]
+      .filter((g) => !seen.has(g.start) && seen.add(g.start) && g.end > d.sunrise && g.sutak < Math.max(d.nextSunrise, now + 86400000));
+    const extra = grahan.flatMap((g) => [[`${g.name} (${g.what})`, [g.start, g.end]], [`Sutak before the ${g.what}`, [g.sutak, g.start]]]);
+    const m = VA.momentAt(d, now, extra), c = m.chog, nx = m.next;
+    const nextTxt = nx ? (nx.start <= now ? '' : ` Next good window: ${at(nx.start)} to ${at(nx.end)}, ${nx.name}.`) : ' No good window is left before sunrise.';
+    const v = m.bad ? ['bad', 'Avoid starting anything now', `${m.bad.name} until ${at(m.bad.end)}.${nextTxt}`]
+      : m.abhijit ? ['good', 'The best time of the day', `Abhijit muhurta until ${at(d.abhijit[1])}, in ${c.name} choghadiya.`]
+      : c.tone === 'good' ? ['good', 'A good time to begin', `${c.name} choghadiya until ${at(c.end)}: ${VA.CHOG_USE[c.name]}.`]
+      : c.tone === 'fair' ? ['warn', 'A fair time, best for travel', `${c.name} choghadiya until ${at(c.end)}.${nextTxt}`]
+      : ['bad', 'Not a good time to begin', `${c.name} choghadiya until ${at(c.end)}: ${VA.CHOG_USE[c.name]}.${nextTxt}`];
+    $('now-verdict').className = 'now-verdict ' + v[0];
+    $('now-verdict').innerHTML = `<b>${v[1]}.</b> ${v[2]}`;
+    $('verdict').className = 'verdict-now ' + v[0];
+    $('verdict').innerHTML = `<p class="v-head">${v[1]}</p><p>${v[2]} ${h.lord} hora until ${hm.format(h.end)}.</p>`;
+    const off = sky.zone ? VA.zoneOffsetHours(sky.zone, ...ymd.format(d.sunrise).split('/').reverse().map(Number), 12, 0) : sky.offset;
+    $('timeline').innerHTML = VA.timelineSVG(d, hm.format, off, grahan);
+    const row = (cls, name, x, what, show) => x ? `<li><span class="sw ${cls}"></span><b>${name}</b> <span class="t">${at(x[0])} to ${at(x[1])}</span>${show ? ` <button class="link" data-goto="${show}">show</button>` : ''}<span class="hint">${what}</span></li>` : '';
+    const goodC = VA.goodWindows(d, extra.map((x) => x[1])).map((w) => row('best', w.name, [w.start, w.end], VA.CHOG_USE[w.name])).join('');
+    const badC = d.chog.filter((x) => x.tone === 'bad').map((x) => row('chogbad', x.name, [x.start, x.end], VA.CHOG_USE[x.name])).join('');
+    $('muh-lists').innerHTML = `<div><h3>Use these</h3><ul class="kaal">
+        ${row('abhijit', 'Abhijit muhurta', d.abhijit, 'the 8th muhurta of the day, around noon: the best of the day')}
+        ${row('brahma', 'Brahma muhurta', d.brahma, 'before dawn: for prayer, study and meditation')}
+        ${row('nishita', 'Nishita muhurta', d.nishita, 'midnight: for night worship')}
+        ${goodC}</ul></div>
+      <div><h3>Avoid these</h3><ul class="kaal">
+        ${row('rahu', 'Rahu Kaal', d.rahu, 'the eighth of the day ruled by Rahu: no new starts')}
+        ${row('yama', 'Yamaganda', d.yama, 'ruled by Yama: no new starts')}
+        ${row('gulika', 'Gulika Kaal', d.gulika, "Saturn's son Gulika: what starts now tends to repeat")}
+        ${d.dur.map((x) => row('dur', 'Dur Muhurtam', x, 'an unlucky muhurta for this weekday')).join('')}
+        ${grahan.map((g) => row('grahan', `${g.name}, ${g.kind} ${g.what}`, [g.start, g.end], `begins (sparsha) ${at(g.start)}, greatest (madhya) ${at(g.peak)}, ends (moksha) ${at(g.end)}${g.cover ? `, ${Math.round(g.cover * 100)}% of the Sun covered` : ''}: no new starts, no meals`, g.peak)
+          + row('sutak', 'Sutak', [g.sutak, g.start], `${g.what === 'solar eclipse' ? '12' : '9'} hours before the eclipse: avoid new work and ceremonies`)).join('')}
+        ${badC}</ul></div>`;
+    $('grahas').innerHTML = s.planets.map((p) => `<li style="--gem:${VA.GEM[p.name]}"><button data-p="${p.name}" class="g-btn${p.name === selected ? ' on' : ''}" title="Show ${p.name}'s angles to the others">
+      <span class="g-deva" lang="hi">${VA.DEVA[p.name]}</span><b>${p.name}</b>
+      <span>${p.sign} ${fmtDeg(p.signDeg)}</span><span class="hint">${p.nakshatra} ${p.pada}${p.retro && p.name !== 'Rahu' && p.name !== 'Ketu' ? ', retrograde' : ''}</span></button></li>`).join('');
+  }
+  /* The moment shown, in every calendar: Hindu lunisolar, Gregorian, Julian, Julian Day */
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  // UTC offset of the sky place at a moment: its zone's rule, or the fixed offset of a hand-entered birth
+  function placeOffset(ms) {
+    if (!sky.zone) return sky.offset;
+    const [d, mo, y, h, mi] = wall.format(ms).split(/\D+/).map(Number);
+    return VA.zoneOffsetHours(sky.zone, y, mo, d, h, mi);
+  }
+  function renderCal(now) {
+    const v = VA.vedicDate(now), jd = VA.julianDay(now), j = VA.julianCalendar(jd + placeOffset(now) / 24);
+    const lunar = `${v.adhika ? 'Adhika ' : ''}${v.masa} ${v.paksha} ${v.tithi}`;
+    $('cal').innerHTML = `<p class="cal-vedic">${lunar}</p>
+      ${v.purnimanta !== v.masa ? `<p class="hint">${v.purnimanta} ${v.paksha} ${v.tithi} in the Purnimanta (North Indian) count</p>` : ''}
+      <p>Vikram Samvat ${v.vikram}, Shaka ${v.shaka}, ${v.samvatsara} samvatsara</p>
+      <p>${v.ritu} ritu, ${v.ayana}, Sun in ${v.solar}, Kali year ${v.kali}</p>
+      <p class="cal-civil"><span>Gregorian</span> ${dmy.format(now)}, ${hm.format(now)}</p>
+      <p class="cal-civil"><span>Julian calendar</span> ${j.day} ${MONTHS[j.month - 1]} ${j.year}, ${hm.format(now)}</p>
+      <p class="cal-civil"><span>Julian Day</span> ${jd.toFixed(5)}</p>
+      ${eclipseLines(now)}`;
+    const g = $('goto');
+    if (document.activeElement !== g) {
+      const [d, mo, y, h, mi] = wall.format(now).split(/\D+/);
+      g.value = `${y.padStart(4, '0')}-${mo}-${d}T${h}:${mi}`;
+    }
+  }
+  // eclipses now or next, each with a button that takes the sky to its peak
+  function eclipseLines(now) {
+    const e = skyEcl; if (!e) return '';
+    const go = (ms) => `<button class="link" data-goto="${ms}">show</button>`;
+    const pctTxt = (x) => `${Math.round(x * 100)}% of the Sun covered`;
+    const day = (ms) => `${dmy.format(ms)} ${hm.format(ms)}`;
+    const inSpan = (s) => s && now >= s[0] && now <= s[1];
+    const lines = [];
+    const de = dayEcl && skyDay;
+    if (de && dayEcl.global.peak < now && dayEcl.global.peak >= skyDay.sunrise - 6 * 3600000 && Math.abs(now - dayEcl.global.peak) >= 4 * 3600000)
+    {
+      const here = dayEcl.local.visible && Math.abs(dayEcl.local.peak - dayEcl.global.peak) < 86400000;
+      lines.push(`Earlier today: a ${dayEcl.global.kind} solar eclipse${here ? `, ${Math.round(dayEcl.local.obscuration * 100)}% here at ${hm.format(dayEcl.local.peak)}` : ', not seen from here'} ${go(here ? dayEcl.local.peak : dayEcl.global.peak)}`);
+    }
+    const sh = Math.abs(now - e.global.peak) < 4 * 3600000 ? VA.moonShadow(now) : null;
+    if (sh && sh.hit) lines.push(`<b>The Moon's shadow</b> is over ${Math.abs(sh.hit.lat).toFixed(1)}° ${sh.hit.lat >= 0 ? 'N' : 'S'}, ${Math.abs(sh.hit.lon).toFixed(1)}° ${sh.hit.lon >= 0 ? 'E' : 'W'} now`);
+    if (now >= e.local.start && now <= e.local.end) lines.push(`<b>Solar eclipse here now</b>: ${e.local.kind}, ${pctTxt(e.local.obscuration)} at ${hm.format(e.local.peak)}, ends ${hm.format(e.local.end)}`);
+    else if (Math.abs(now - e.global.peak) < 2.5 * 3600000) lines.push(`<b>Solar eclipse on Earth now</b> (${e.global.kind}), not seen from here`);
+    const same = Math.abs(e.global.peak - e.local.peak) < 86400000;
+    lines.push(`Next solar eclipse: ${day(e.global.peak)}, ${e.global.kind} on Earth${same ? `; from here ${e.local.kind}, ${pctTxt(e.local.obscuration)}` : ''} ${go(e.global.peak)}`);
+    if (!same) lines.push(`Next one seen from here: ${day(e.local.peak)}, ${e.local.kind}, ${pctTxt(e.local.obscuration)} ${go(e.local.peak)}`);
+    const L = e.lunar;
+    lines.push(inSpan(L.penumbral) ? `<b>Lunar eclipse now</b>: ${L.kind}${inSpan(L.total) ? ', the Moon fully in shadow' : inSpan(L.partial) ? ', partly in shadow' : ', faint (penumbral)'}, peak ${hm.format(L.peak)} ${go(L.peak)}`
+      : `Next lunar eclipse: ${day(L.peak)}, ${L.kind} ${go(L.peak)}`);
+    return `<div class="cal-ecl">${lines.map((l) => `<p>${l}</p>`).join('')}</div>`;
+  }
+
+  // jump the sky to a typed moment, as wall-clock time at the sky place, and hold it there
+  function goTo() {
+    const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec($('goto').value);
+    if (!m) return;
+    const [y, mo, d, h, mi] = m.slice(1).map(Number);
+    const off = sky.zone ? VA.zoneOffsetHours(sky.zone, y, mo, d, h, mi) : sky.offset;
+    setClock(false, 0, Date.UTC(y, mo - 1, d, h, mi) - off * 3600000);
+  }
+
+  /* A chosen planet: where it is, how it moves, and its angle and aspect to every other planet */
+  function selectPlanet(p) {
+    selected = p || null;
+    if (!selected) { $('planet-card').hidden = true; } else renderCard(skyNow());
+    document.querySelectorAll('.g-btn').forEach((b) => b.classList.toggle('on', b.dataset.p === selected));
+    if (mode === '2d') tickSky(true);
+  }
+  const orbitText = (d) => d < 60 ? `${d.toFixed(1)} days` : `${(d / 365.25).toFixed(d < 700 ? 2 : 1)} years`;
+  function renderCard(now) {
+    const name = selected, x = VA.planetDetails(now, sky.lat, sky.lon, name), node = name === 'Rahu' || name === 'Ketu';
+    const state = [x.retro && !node ? 'moving backward (retrograde)' : '', x.dignity ? x.dignity.toLowerCase() : '', x.combust ? 'combust, too close to the Sun' : ''].filter(Boolean).join(', ');
+    const dist = x.dist == null ? "Not a body: where the Moon's path crosses the Sun's"
+      : name === 'Moon' ? `${Math.round(x.dist * 149597870.7).toLocaleString('en-IN')} km` : `${x.dist.toFixed(2)} AU, ${Math.round(x.dist * 149.6).toLocaleString('en-IN')} million km`;
+    const up = x.alt == null ? '' : x.alt > 0 ? `${Math.round(x.alt)}° above the horizon, ${x.where}` : `${Math.round(-x.alt)}° below the horizon, ${x.where}`;
+    const asp = (r) => [r.house === 1 ? 'same sign' : '', r.sees && r.seenBy ? 'both ways' : r.sees ? 'aspects it' : r.seenBy ? 'is aspected' : ''].filter(Boolean).join(', ') || '-';
+    const fact = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+    $('planet-card').innerHTML = `<div class="pc-head"><p class="pc-name" style="--gem:${VA.GEM[name]}"><span lang="hi">${VA.DEVA[name]}</span> ${name}</p><button id="pc-close">Close</button></div>
+      <p class="pc-where">${x.sign} ${fmtDeg(x.signDeg)}, ${x.nakshatra} pada ${x.pada}, nakshatra lord ${x.nakLord}${state ? `. ${state[0].toUpperCase() + state.slice(1)}` : ''}.</p>
+      <dl class="pc-facts">${fact('Moves', `${Math.abs(x.speed).toFixed(Math.abs(x.speed) < 1 ? 3 : 2)}° a day ${x.speed < 0 ? 'backward' : 'forward'}`)}
+        ${fact('Distance', dist)}${up ? fact('In the sky', up) : ''}${fact('Off the ecliptic', `${Math.abs(x.lat).toFixed(2)}° ${x.lat >= 0 ? 'north' : 'south'}`)}</dl>
+      <div class="scroll"><table class="grid pc-table"><thead><tr><th>To</th><th>Apart</th><th>Sky angle</th><th>Sign from it</th><th>Aspect</th></tr></thead><tbody>
+      ${x.rows.map((r) => `<tr><td><b>${r.name}</b></td><td>${r.gap.toFixed(1)}°</td><td>${r.sep.toFixed(1)}°</td><td>${VA.ordinal(r.house)}</td><td>${asp(r)}</td></tr>`).join('')}
+      </tbody></table></div>
+      ${VA.ORBIT_DAYS ? `<p class="hint">On the sphere: its whole circuit of the zodiac as seen from Earth (${orbitText(VA.ORBIT_DAYS.PERIOD[name])}), dim, with any backward loops, and in bright the next ${VA.ORBIT_DAYS.NEAR[name]} days.</p>` : ''}
+      <p class="hint">Aspect: whether ${name} aspects the other, the other aspects ${name}, or both. Apart: the gap along the zodiac. Sky angle: the true angle between the two seen from Earth. Aspects (drishti) count signs from ${name}: every planet aspects the 7th, Mars also the 4th and 8th, Jupiter the 5th and 9th, Saturn the 3rd and 10th, Rahu and Ketu the 5th and 9th.</p>`;
+    $('planet-card').hidden = false;
+  }
+  // pointerdown lands on the node under the finger even if a redraw replaces it before the release;
+  // keyboard activation (click with detail 0) still works
+  const onPress = (el, fn) => {
+    el.addEventListener('pointerdown', (e) => { if (e.button === 0) fn(e); });
+    el.addEventListener('click', (e) => { if (e.detail === 0) fn(e); });
+  };
+  function setupSky() {
+    setupAutocomplete('now', (c) => { birthView = null; setSky({ name: c.name, lat: c.lat, lon: c.lon, zone: c.zone }); });
+    $('now-place').addEventListener('blur', () => setTimeout(() => { $('now-place').value = sky.name; }, 150));
+    const note = $('now-note');
+    if (!navigator.geolocation) $('now-locate').hidden = true;
+    $('now-locate').onclick = () => navigator.geolocation.getCurrentPosition((g) => {
+      note.hidden = true;
+      birthView = null;
+      const lat = +g.coords.latitude.toFixed(4), lon = +g.coords.longitude.toFixed(4);
+      setSky({ ...nearestPlace(lat, lon), lat, lon, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, here: true });
+    }, () => { note.textContent = 'Location was not shared. Type a city instead.'; note.hidden = false; });
+    $('mode-seg').querySelectorAll('button').forEach((b) => b.onclick = () => setMode(b.dataset.mode));
+    $('speed').addEventListener('input', (e) => setClock(false, sliderSpeed(+e.target.value), skyNow()));
+    $('live-btn').onclick = goLive;
+    $('goto-btn').onclick = goTo;
+    const jump = (e) => { const b = e.target.closest('[data-goto]'); if (!b) return; setClock(false, 0, +b.dataset.goto); document.querySelector('.cosmos').scrollIntoView({ behavior: 'smooth' }); };
+    onPress($('cal'), jump); onPress($('muh-lists'), jump);
+    onPress($('planet-card'), (e) => { if (e.target.closest('#pc-close')) selectPlanet(null); });
+    $('goto').addEventListener('keydown', (e) => { if (e.key === 'Enter') goTo(); });
+    $('birth-sky-btn').onclick = birthSky;
+    // full screen for the sphere; phones without element full screen just don't get the button
+    const fs = $('fs-btn');
+    if (!document.fullscreenEnabled) fs.hidden = true;
+    fs.onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.querySelector('.cosmos').requestFullscreen();
+    document.addEventListener('fullscreenchange', () => { fs.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'; });
+    setupLayers();
+    // pick a planet from the strip or the 2D dial (the 3D sphere calls VA.sky.select itself)
+    onPress($('grahas'), (e) => {
+      const b = e.target.closest('[data-p]'); if (!b) return;
+      selectPlanet(b.dataset.p); document.querySelector('.cosmos').scrollIntoView({ behavior: 'smooth' });
+    });
+    onPress($('yantra'), (e) => { const g = e.target.closest('[data-p]'); if (g) selectPlanet(g.dataset.p); });
+    setSky(firstPlace());
+    setMode(mode);
+    setInterval(tickSky, 100);
   }
 
   /* ---------- KUNDALI ---------- */
@@ -287,7 +600,7 @@
     const inp2 = readPerson('p2');
     if (!inp2.year || isNaN(inp2.lat)) { $('match-result').innerHTML = '<p class="empty">Enter the second person\'s details.</p>'; return; }
     const c2 = VA.computeChart(inp2);
-    const n1 = (readPerson('p1').name || 'Person 1'), n2 = (inp2.name || 'Person 2');
+    const n1 = esc(readPerson('p1').name || 'Person 1'), n2 = esc(inp2.name || 'Person 2');
     const r = VA.matchReport(chart1, c2, NOW, n1, n2), m = r.guna;
     const tone = r.overall >= 60 ? 'good' : r.overall >= 50 ? 'warn' : 'bad';
 
@@ -340,25 +653,25 @@
     $('match-result').innerHTML = html;
   }
 
-  /* ---------- profiles ---------- */
+  /* ---------- profiles: one saved list, loadable as either person ---------- */
   const PKEY = 'va-profiles';
+  const profiles = () => { try { return JSON.parse(localStorage.getItem(PKEY) || '[]'); } catch (e) { return []; } };
   function loadProfilesList() {
-    const list = JSON.parse(localStorage.getItem(PKEY) || '[]');
-    $('load-profile').innerHTML = '<option value="">Load saved…</option>' +
-      list.map((p, i) => `<option value="${i}">${p.label}</option>`).join('');
+    const opts = '<option value="">Load saved…</option>' + profiles().map((p, i) => `<option value="${i}">${esc(p.label)}</option>`).join('');
+    $('load-profile').innerHTML = opts; $('load-profile-2').innerHTML = opts;
   }
-  function saveProfile() {
-    const list = JSON.parse(localStorage.getItem(PKEY) || '[]');
-    const label = ($('p1-name').value.trim() || $('p1-place').value.trim() || 'Profile') + ' · ' + $('p1-date').value;
-    list.push({ label, name: $('p1-name').value, date: $('p1-date').value, time: $('p1-time').value,
-      place: $('p1-place').value, lat: $('p1-lat').value, lon: $('p1-lon').value, tz: $('p1-tz').value });
-    localStorage.setItem(PKEY, JSON.stringify(list)); loadProfilesList();
+  function saveProfile(pre) {
+    const list = profiles(), v = (f) => $(pre + '-' + f).value;
+    const label = (v('name').trim() || v('place').trim() || 'Profile') + ' · ' + v('date');
+    list.push({ label, name: v('name'), date: v('date'), time: v('time'), place: v('place'), lat: v('lat'), lon: v('lon'), tz: v('tz') });
+    try { localStorage.setItem(PKEY, JSON.stringify(list)); } catch (e) { /* storage blocked */ }
+    loadProfilesList();
   }
-  function applyProfile(i) {
-    const p = JSON.parse(localStorage.getItem(PKEY) || '[]')[i]; if (!p) return;
-    $('p1-name').value = p.name; $('p1-date').value = p.date; $('p1-time').value = p.time;
-    $('p1-place').value = p.place; $('p1-lat').value = p.lat; $('p1-lon').value = p.lon; $('p1-tz').value = p.tz;
-    calc();
+  function applyProfile(pre, i) {
+    const p = profiles()[i]; if (!p) return;
+    for (const f of ['name', 'date', 'time', 'place', 'lat', 'lon', 'tz']) $(pre + '-' + f).value = p[f] ?? '';
+    if (pre === 'p1') calc();
+    else { matched = true; renderMatch(); writeUrl(true); }   // the second person: match straight away
   }
 
   /* ---------- address bar: birth details and the open tab live in the #fragment, so a
@@ -420,12 +733,19 @@
   }
 
   function init() {
-    setupAutocomplete('p1'); setupAutocomplete('p2');
+    ['p1', 'p2'].forEach((pre) => {
+      setupAutocomplete(pre, (c) => { $(pre + '-lat').value = c.lat; $(pre + '-lon').value = c.lon; autoTz(pre); });
+      $(pre + '-date').addEventListener('change', () => autoTz(pre));
+      $(pre + '-time').addEventListener('change', () => autoTz(pre));
+    });
+    try { setupSky(); } catch (e) { console.error('sky setup failed', e); }   // never take the chart tools down with it
     renderVargaSeg();
     $('calc-btn').onclick = () => calc();
     $('match-btn').onclick = () => { matched = true; renderMatch(); writeUrl(true); };
-    $('save-btn').onclick = saveProfile;
-    $('load-profile').onchange = (e) => { if (e.target.value !== '') applyProfile(+e.target.value); };
+    $('save-btn').onclick = () => saveProfile('p1');
+    $('save-btn-2').onclick = () => saveProfile('p2');
+    $('load-profile').onchange = (e) => { if (e.target.value !== '') applyProfile('p1', +e.target.value); };
+    $('load-profile-2').onchange = (e) => { if (e.target.value !== '') applyProfile('p2', +e.target.value); };
     loadProfilesList();
     // tabs: each switch is a history step, so the back button walks back through them
     document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => showTab(b.dataset.tab, true));

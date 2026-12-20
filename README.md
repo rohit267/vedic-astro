@@ -5,8 +5,43 @@ computed live in your browser: no backend, no tracking, nothing ever leaves your
 
 **Live:** https://rohit267.github.io/vedic-astro/
 
+![The sky now over New Delhi: a 3D armillary sphere with the real Earth, the zodiac belt, the hora and choghadiya rings and every planet in place](docs/screenshot-sky.jpg)
+
+| Choose a planet: its whole orbit, angles and aspects | Good and bad times for the day |
+|---|---|
+| ![Jupiter chosen, its orbit drawn round the Earth, with a card of its angles to every other planet](docs/screenshot-orbit.jpg) | ![The day strip of choghadiyas, horas and muhurtas with a verdict for now](docs/screenshot-muhurta.jpg) |
+
 ## Features
 
+- **Sky now, in 3D or 2D**: a live armillary sphere that fills the window, for any city or your
+  location (named from the built-in city list, so your coordinates never leave the device). The real
+  Earth (day side lit by the real Sun, city lights at night, N and S at its poles) sits at the centre
+  with your town on top; around it the horizon, meridian, celestial equator and the sidereal zodiac
+  belt turn with the sky, and every planet is a real textured globe at its true place, turning at its
+  real rate (Saturn with its rings at their real tilt, the Moon lit by the Sun and keeping one face to
+  Earth, Rahu and Ketu where the Moon's path crosses the belt). The Sun's day circle carries the 24
+  horas, the 16 choghadiyas and the muhurtas; a vipala ring ticks every 0.4 s. A 2D brass dial shows
+  the same. A slider runs time from a week a second backward to a week a second forward (pause freezes
+  everything), a Layers panel switches each ring on or off, and there is a full-screen mode.
+- **Birth sky**: "See this sky in 3D" freezes the sphere at the birth moment and place. Click any
+  planet for its sign, nakshatra, speed, distance, height in the sky, and its gap, true sky angle,
+  sign count and aspect (drishti) to every other planet.
+- **Eclipses**: the solar eclipse running now or next (anywhere on Earth, and as seen from your place with
+  the share of the Sun covered) and the next lunar eclipse, each with a button that takes the sphere to its
+  peak; in 3D the Moon's real shadow falls on the Earth (with the track of totality), the shadow cone and
+  sunlight rays line up, and the Moon turns red in the Earth's shadow. On the day strip, an eclipse seen
+  from your place shows with its sparsha, madhya and moksha times and its Sutak. Checked against NASA's
+  eclipse tables (all 32 eclipses 2024 to 2030, peaks within 12 seconds; the 2027 shadow centre within
+  0.35 degrees).
+- **Any moment, every calendar**: type a date and time to take the sky there; the panel shows the Hindu
+  lunisolar date (Amanta and Purnimanta month, adhika months, Vikram and Shaka years, samvatsara, ritu,
+  ayana, Kali year), the Gregorian and Julian calendar dates and the Julian Day. Choose a planet to see its
+  whole orbit as seen from Earth (one circuit of the zodiac, retrograde loops included) with the
+  stretch it covers next drawn bright.
+- **Good and bad times**: a verdict for right now, a day strip from sunrise to sunrise with
+  choghadiyas, horas and muhurtas, and lists of what to use (Abhijit, Brahma, Nishita, the good
+  choghadiyas clear of Rahu Kaal) and what to avoid (Rahu Kaal, Yamaganda, Gulika, Dur Muhurtam).
+  Plus today's panchang: vara, tithi, nakshatra, yoga, karana, each with the moment it ends.
 - **Kundali**: full birth chart: every planet's sign, degree, nakshatra + pada, house,
   and state (exalted / debilitated / own / retrograde / combust).
 - **Charts D1–D9**: Rashi (D1), Hora (D2), Drekkana (D3), Chaturthamsa (D4),
@@ -73,6 +108,9 @@ node test/accuracy.js   # positions vs Swiss Ephemeris, with an arc-second budge
 node test/strength.js   # bala formulas, Ashtakavarga checksums (337), stability
 node test/validate.js   # reproduces known charts + guna scores (15 checks)
 node test/smoke.js      # full-pipeline integration run
+node test/now.js        # sunrise, horas, choghadiyas, muhurtas, tithi ends, planet angles
+node test/sky3d.mjs     # the 3D sphere puts every planet within 10" of the real sky
+node test/eclipses.js   # eclipse search vs NASA tables, 2024-2030
 ```
 
 ## Birthplace and time zone
@@ -89,7 +127,8 @@ are flagged under the field when they apply:
 In those cases check the offset against the birth record. Anywhere not listed works with
 manual latitude, longitude and offset.
 
-City data: [GeoNames](https://www.geonames.org/) (CC BY 4.0).
+City data: [GeoNames](https://www.geonames.org/) (CC BY 4.0). Planet and Earth textures:
+[Solar System Scope](https://www.solarsystemscope.com/textures/) (CC BY 4.0). 3D: [three.js](https://threejs.org/) (MIT).
 
 ## Run locally
 
@@ -118,6 +157,11 @@ js/matching.js          Ashtakoota guna milan + doshas
 js/strength.js          planet balas, Ashtakavarga, house and dasha scores
 js/timing.js            when life events are likely: dasha ties, double transit, age
 js/predictions.js       rule-based readings with percentages + birth-time stability
+js/now.js               Vedic time: sunrise day, horas, choghadiyas, muhurtas, panchang, planet details
+js/sky3d.js             the 3D armillary sphere (three.js, ES module)
+js/yantra.js            the 2D dial and the day strip (SVG)
+vendor/three.min.js     three.js r187, only the parts the sphere uses (MIT)
+vendor/textures         Sun, Moon, Earth and planet maps (Solar System Scope, CC BY 4.0)
 js/charts.js            North / South / East SVG renderers
 js/cities.js            birthplaces: hand-made Indian list + 1,227 world cities with time zones
 js/app.js               UI wiring
@@ -128,3 +172,13 @@ js/app.js               UI wiring
 Sidereal · Lahiri ayanamsa · whole-sign houses. This is a tool for reflection and for the
 family-side matching process, not a source of destiny. Read it, use the timing, then drive
 your own life.
+
+## Licence
+
+© 2026 Rohit Mahto (rohit@champdev.me). All rights reserved.
+
+Licensed under [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/): you may use
+and share the app and its unchanged source with credit, for non-commercial purposes only. No
+commercial use and no modified versions. For anything else, write to rohit@champdev.me. Third-party
+parts (Astronomy Engine, three.js, the fonts, the textures, GeoNames data) keep their own licences;
+see [LICENSE](LICENSE).
