@@ -136,6 +136,7 @@ function build(container) {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.toneMapping = ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1;
   container.appendChild(renderer.domElement);
+  renderer.domElement.addEventListener('webglcontextlost', (e) => e.preventDefault());   // three.js restores it
   // glow: anything brighter than white (the Sun, the live hora, the vipala spark) blooms
   renderer.setEffects([new UnrealBloomPass(new Vector2(256, 256), 0.85, 0.55, 0.9)]);
 
@@ -663,11 +664,19 @@ function build(container) {
   new IntersectionObserver(([e]) => renderer.setAnimationLoop(e.isIntersecting ? frame : null)).observe(container);
 }
 
-const start = () => {
+/* Start the sphere. A browser can refuse a drawing context for a moment (too many open, a graphics
+ * reset), so one quiet retry comes first; after that the reason shows, with a button to try again. */
+const start = (retry = true) => {
   const box = document.getElementById('cosmos');
+  box.innerHTML = '';
   try { build(box); } catch (e) {
-    box.innerHTML = '<p class="cosmos-fail">This browser could not start 3D drawing (WebGL). The panchang below still runs.</p>';
     console.error(e);
+    box.innerHTML = '';
+    if (retry) { setTimeout(() => start(false), 1000); return; }
+    const why = String(e && e.message || e).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    box.innerHTML = `<div class="cosmos-fail"><p>The 3D view could not start. The panchang below still runs.</p>
+      <p class="hint">${why}</p><button type="button">Try again</button></div>`;
+    box.querySelector('button').onclick = () => start(false);
   }
 };
 // the engraving uses the web fonts, so wait for them

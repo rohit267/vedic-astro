@@ -65,6 +65,7 @@ button.primary:hover { color: var(--on-brass); filter: brightness(1.1); }
 .cosmos-stage { height: 100vh; height: 100svh; min-height: 520px; }   /* the sphere fills the window; svh keeps phone toolbars from jumping it */
 .cosmos-stage canvas { display: block; outline: none; }
 .cosmos-fail { padding: 40vh 24px 0; text-align: center; color: var(--muted); }
+.cosmos-fail p { margin: 0 auto 10px; } .cosmos-fail button { margin-top: 6px; }
 /* nothing is laid over the sphere except the title corner and a chosen planet's card:
  * the reading and the time slider sit in a band below it */
 .cosmos-top, .cosmos-bottom { display: flex; justify-content: space-between; gap: 16px 32px; padding: clamp(16px, 3vw, 36px); }
